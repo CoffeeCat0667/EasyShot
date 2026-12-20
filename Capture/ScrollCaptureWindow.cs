@@ -30,8 +30,10 @@ internal sealed class ScrollCaptureWindow : Window
     private bool _escapeDown;
     private bool _waitingForOverlap;
     private const int MaxPendingFrames = 4;
-    private readonly Queue<BitmapSource> _pendingFrames = new();
+    private readonly Queue<PendingFrame> _pendingFrames = new();
     private readonly List<ScrollCaptureOverlay> _overlays = new();
+
+    private readonly record struct PendingFrame(BitmapSource Frame, byte[] Pixels);
 
     private ScrollCaptureWindow(Int32Rect region)
     {
@@ -46,7 +48,7 @@ internal sealed class ScrollCaptureWindow : Window
         ShowActivated = false;
         Background = (Brush)FindResource("ShotBackground");
         Foreground = (Brush)FindResource("ShotText");
-        FontFamily = new FontFamily("Segoe UI");
+        FontFamily = new FontFamily("Microsoft YaHei UI");
         FontSize = 12;
         Resources.Add(typeof(ScrollBar), FindResource("ShotScrollBar"));
         _status.Foreground = (Brush)FindResource("ShotMuted");
@@ -54,21 +56,22 @@ internal sealed class ScrollCaptureWindow : Window
         var panel = new StackPanel { Margin = new Thickness(14) };
         panel.Children.Add(_status);
         var previewFrame = new Border { Background = (Brush)FindResource("ShotSurface"),
-            BorderBrush = (Brush)FindResource("ShotBorder"), BorderThickness = new Thickness(1),
+            BorderBrush = (Brush)FindResource("ShotBorder"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
             Padding = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Center };
         previewFrame.Child = _preview;
         panel.Children.Add(previewFrame);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        var cancel = new Button { Content = ShotIconExtension.Create("Close"), Style = (Style)FindResource("ShotButton"),
+        var cancel = new Button { Content = ShotIconExtension.Create("Close"), Style = (Style)FindResource("ShotButton"), Foreground = (Brush)FindResource("ShotDanger"),
             MinWidth = 88, ToolTip = "取消并退出", Margin = new Thickness(3, 12, 3, 0) };
-        var finish = new Button { Content = ShotIconExtension.Create("Confirm"), Style = (Style)FindResource("ShotButton"),
+        var finish = new Button { Content = ShotIconExtension.Create("Confirm"), Style = (Style)FindResource("ShotPrimaryButton"),
             MinWidth = 88, ToolTip = "复制到剪贴板并退出", Margin = new Thickness(3, 12, 3, 0) };
         finish.Click += (_, _) => RequestFinish();
         cancel.Click += (_, _) => Close();
         buttons.Children.Add(cancel);
         buttons.Children.Add(finish);
         panel.Children.Add(buttons);
-        Content = panel;
+        Content = new Border { Background = (Brush)FindResource("ShotBackground"), BorderBrush = (Brush)FindResource("ShotBorder"),
+            BorderThickness = new Thickness(1), Child = panel };
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
         _timer.Tick += OnTick;
         Closed += (_, _) =>
@@ -190,19 +193,19 @@ internal sealed class ScrollCaptureWindow : Window
                 if (!_finishRequested)
                 {
                     if (_pendingFrames.Count >= MaxPendingFrames) _pendingFrames.Dequeue();
-                    _pendingFrames.Enqueue(frame);
+                    _pendingFrames.Enqueue(new PendingFrame(frame, pixels));
                 }
                 return;
             }
 
-            _pendingFrames.Enqueue(frame);
+            _pendingFrames.Enqueue(new PendingFrame(frame, pixels));
             _busy = true;
             try
             {
                 while (_pendingFrames.Count > 0 && !_closed && !_paused)
                 {
                     var pending = _pendingFrames.Dequeue();
-                    var result = await Task.Run(() => _stitcher.Append(pending));
+                    var result = await Task.Run(() => _stitcher.Append(pending.Frame, pending.Pixels));
                     if (_closed) return;
                     ApplyResult(result);
                 }
@@ -249,7 +252,7 @@ internal sealed class ScrollCaptureWindow : Window
     private void RefreshPreview()
     {
         if (_stitcher is null) return;
-        _preview.Source = _stitcher.Compose();
+        _preview.Source = _stitcher.CreatePreview(420, 440);
         _status.Text = $"请在选区中手动向上或向下滚动。\n点击 √ 复制并退出，X 取消。\n累计：{_stitcher.Width} × {_stitcher.Height}";
     }
 

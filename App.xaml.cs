@@ -55,8 +55,12 @@ public partial class App : Application
         catch (Exception ex)
         {
             if (!_exiting)
-                MessageBox.Show($"OCR 模型预加载失败，截图功能仍可使用。\n{ex.Message}",
-                    "EasyShot", MessageBoxButton.OK, MessageBoxImage.Warning);
+            {
+                var message = $"OCR 模型预加载失败，截图功能仍可使用。\n{ex.Message}";
+                var owner = Windows.OfType<Window>().FirstOrDefault(w => w.IsActive);
+                if (owner is not null) MessageBox.Show(owner, message, "EasyShot", MessageBoxButton.OK, MessageBoxImage.Warning);
+                else MessageBox.Show(message, "EasyShot", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
     }
 

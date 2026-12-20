@@ -25,6 +25,8 @@ internal static class NativeMethods
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
     public static extern int DwmGetWindowIntAttribute(IntPtr hwnd, int attribute, out int value, int size);
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     [DllImport("ole32.dll")]
     public static extern int OleSetClipboard(System.Runtime.InteropServices.ComTypes.IDataObject data);
 
@@ -44,6 +46,8 @@ internal static class NativeMethods
     public const uint ModWin = 0x0008;
     public const uint ModNoRepeat = 0x4000;
 
+    public const uint SwpNoSize = 0x0001;
+    public const uint SwpNoMove = 0x0002;
     public const uint SwpNoActivate = 0x0010;
     public const uint SwpShowWindow = 0x0040;
 

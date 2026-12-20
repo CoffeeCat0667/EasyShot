@@ -12,7 +12,15 @@ internal sealed class ScrollCaptureOverlay : Window
     private readonly Int32Rect _monitor;
     private readonly Int32Rect _region;
     private double _scale = 1;
-    private readonly Brush _borderBrush = new SolidColorBrush(AppConfig.Load(out _).GetSelectionBorderColor());
+    private readonly Brush _borderBrush = new SolidColorBrush(AppConfig.Current.GetSelectionBorderColor());
+    private static readonly Brush DimBrush = CreateDimBrush();
+
+    private static Brush CreateDimBrush()
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(110, 0, 0, 0));
+        brush.Freeze();
+        return brush;
+    }
 
     public ScrollCaptureOverlay(Int32Rect monitor, Int32Rect region)
     {
@@ -54,7 +62,7 @@ internal sealed class ScrollCaptureOverlay : Window
         dc.PushClip(new RectangleGeometry(full));
         var mask = new CombinedGeometry(GeometryCombineMode.Exclude,
             new RectangleGeometry(full), new RectangleGeometry(region));
-        dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(110, 0, 0, 0)), null, mask);
+        dc.DrawGeometry(DimBrush, null, mask);
         // 描边全部位于捕捉范围之外，旧系统不支持排除窗口时也不污染原图。
         region.Inflate(2 / _scale, 2 / _scale);
         dc.DrawRectangle(null, new Pen(_borderBrush, 2 / _scale), region);

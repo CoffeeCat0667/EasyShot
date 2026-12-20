@@ -12,13 +12,14 @@ namespace EasyShot.Overlay;
 
 public partial class OverlayWindow : Window
 {
-    private readonly Brush Accent = new SolidColorBrush(AppConfig.Load(out _).GetSelectionBorderColor());
+    private readonly Brush Accent = new SolidColorBrush(AppConfig.Current.GetSelectionBorderColor());
     private static readonly Brush DimBrush = new SolidColorBrush(Color.FromArgb(110, 0, 0, 0));
 
     private readonly OverlaySession _session;
     private readonly MonitorInfo _monitor;
     private CroppedBitmap _slice;
     private readonly List<Rectangle> _handles = new();
+    private readonly Point[] _handleCenters = new Point[8];
 
     private Image? _image;
     private System.Windows.Shapes.Path? _dim;
@@ -54,6 +55,8 @@ public partial class OverlayWindow : Window
         MouseRightButtonUp += OnRightMouseUp;
         MouseMove += OnMouseMove;
         MouseLeftButtonUp += OnMouseUp;
+        // 覆盖层激活会升到置顶组最上层；每次激活后把悬浮工具栏重新压回其上。
+        Activated += (_, _) => _session.EnsureToolbarOnTop();
     }
 
     internal MonitorInfo Monitor => _monitor;
@@ -126,6 +129,7 @@ public partial class OverlayWindow : Window
         Activate();
         Root.Focus();
         Keyboard.Focus(Root);
+        _session.EnsureToolbarOnTop();
     }
 
     internal Point ToPhysical(Point dipPoint) =>
@@ -153,8 +157,10 @@ public partial class OverlayWindow : Window
 
         // 标注拖动/绘制时选区不变，无需重建遮罩、边框、抓手和尺寸标签。
         var locked = _session.Selection is not null;
-        if (!_visualSelectionReady || _visualSelection != selection || _visualLocked != locked ||
-            _visualWidth != width || _visualHeight != height)
+        var wasIntersecting = _longImage || IntersectsMonitor(_visualSelection);
+        var geometryChanged = !_visualSelectionReady || _visualSelection != selection || _visualLocked != locked ||
+            _visualWidth != width || _visualHeight != height;
+        if (geometryChanged)
         {
             var full = new Rect(0, 0, width, height);
             var group = new GeometryGroup { FillRule = FillRule.EvenOdd };
@@ -165,19 +171,32 @@ public partial class OverlayWindow : Window
                 var origin = ToLocalDip(sel);
                 var rect = new Rect(origin.X, origin.Y, sel.Width / _scale, sel.Height / _scale);
                 group.Children.Add(new RectangleGeometry(rect));
+                var visible = _longImage || rect.IntersectsWith(full);
 
-                _border.Visibility = Visibility.Visible;
-                _border.Width = rect.Width;
-                _border.Height = rect.Height;
-                Canvas.SetLeft(_border, rect.X);
-                Canvas.SetTop(_border, rect.Y);
-
-                PlaceHandles(rect);
-                if (_session.Selection is null)
+                if (visible)
                 {
+                    _border.Visibility = Visibility.Visible;
+                    _border.Width = rect.Width;
+                    _border.Height = rect.Height;
+                    Canvas.SetLeft(_border, rect.X);
+                    Canvas.SetTop(_border, rect.Y);
+
+                    PlaceHandles(rect);
+                    if (_session.Selection is null)
+                    {
+                        foreach (var handle in _handles) handle.Visibility = Visibility.Collapsed;
+                    }
+                }
+                else
+                {
+                    _border.Visibility = Visibility.Collapsed;
                     foreach (var handle in _handles) handle.Visibility = Visibility.Collapsed;
                 }
-                PlaceLabel(rect, sel);
+
+                // 尺寸标签只跟随选区起点所在的屏幕，避免被夹到其它显示器的边缘。
+                var ownsLabel = _longImage || (origin.X >= 0 && origin.Y >= 0 && origin.X < width && origin.Y < height);
+                if (ownsLabel) PlaceLabel(rect, sel);
+                else _label.Visibility = Visibility.Collapsed;
             }
             else
             {
@@ -202,8 +221,18 @@ public partial class OverlayWindow : Window
         {
             _annotationLayer.Width = width;
             _annotationLayer.Height = height;
-            _annotationLayer.InvalidateVisual();
+            var nowIntersecting = _longImage ? selection is not null : IntersectsMonitor(selection);
+            // 选区变化时刷新曾相交或现在相交的屏幕以清除旧内容；选区不变时只刷新相交屏幕。
+            if (geometryChanged ? (wasIntersecting || nowIntersecting) : nowIntersecting)
+                _annotationLayer.InvalidateVisual();
         }
+    }
+
+    private bool IntersectsMonitor(Int32Rect? selection)
+    {
+        if (selection is not { } s || s.Width <= 0 || s.Height <= 0) return false;
+        var m = _monitor.Bounds;
+        return s.X < m.X + m.Width && s.X + s.Width > m.X && s.Y < m.Y + m.Height && s.Y + s.Height > m.Y;
     }
 
     private void PlaceHandles(Rect selection)
@@ -213,17 +242,14 @@ public partial class OverlayWindow : Window
         var centerX = selection.X + selection.Width / 2;
         var centerY = selection.Y + selection.Height / 2;
 
-        var centers = new[]
-        {
-            new Point(selection.Left, selection.Top),
-            new Point(centerX, selection.Top),
-            new Point(selection.Right, selection.Top),
-            new Point(selection.Right, centerY),
-            new Point(selection.Right, selection.Bottom),
-            new Point(centerX, selection.Bottom),
-            new Point(selection.Left, selection.Bottom),
-            new Point(selection.Left, centerY)
-        };
+        _handleCenters[0] = new Point(selection.Left, selection.Top);
+        _handleCenters[1] = new Point(centerX, selection.Top);
+        _handleCenters[2] = new Point(selection.Right, selection.Top);
+        _handleCenters[3] = new Point(selection.Right, centerY);
+        _handleCenters[4] = new Point(selection.Right, selection.Bottom);
+        _handleCenters[5] = new Point(centerX, selection.Bottom);
+        _handleCenters[6] = new Point(selection.Left, selection.Bottom);
+        _handleCenters[7] = new Point(selection.Left, centerY);
 
         for (var i = 0; i < _handles.Count; i++)
         {
@@ -231,8 +257,8 @@ public partial class OverlayWindow : Window
             handle.Visibility = Visibility.Visible;
             handle.Width = size;
             handle.Height = size;
-            Canvas.SetLeft(handle, centers[i].X - half);
-            Canvas.SetTop(handle, centers[i].Y - half);
+            Canvas.SetLeft(handle, _handleCenters[i].X - half);
+            Canvas.SetTop(handle, _handleCenters[i].Y - half);
         }
     }
 
@@ -311,13 +337,17 @@ public partial class OverlayWindow : Window
         _labelText = new TextBlock
         {
             FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            FontFamily = (FontFamily)FindResource("ShotFont"),
             Foreground = Brushes.White
         };
         _label = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xCC, 0, 0, 0)),
-            CornerRadius = new CornerRadius(2),
-            Padding = new Thickness(4, 1, 4, 1),
+            Background = new SolidColorBrush(Color.FromArgb(0xD9, 0x18, 0x33, 0x26)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, 0x9C, 0xCD, 0xAE)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 2, 6, 2),
             Child = _labelText,
             Visibility = Visibility.Collapsed,
             IsHitTestVisible = false
@@ -377,8 +407,8 @@ public partial class OverlayWindow : Window
         ActivateForInput();
         if (_longImage) Root.CaptureMouse();
         else CaptureMouse();
-        _session.OnMouseDown(this, ToPhysical(e.GetPosition(Root)), e.ClickCount);
-        Cursor = _session.GetCursor(ToPhysical(e.GetPosition(Root)));
+        _session.OnMouseDown(this, physical, e.ClickCount);
+        Cursor = _session.GetCursor(physical);
         e.Handled = true;
     }
 
@@ -402,8 +432,9 @@ public partial class OverlayWindow : Window
 
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
-        _session.OnMouseMove(ToPhysical(e.GetPosition(Root)));
-        Cursor = _session.GetCursor(ToPhysical(e.GetPosition(Root)));
+        var physical = ToPhysical(e.GetPosition(Root));
+        _session.OnMouseMove(physical);
+        Cursor = _session.GetCursor(physical);
     }
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
@@ -414,11 +445,12 @@ public partial class OverlayWindow : Window
             return;
         }
 
-        _session.OnMouseMove(ToPhysical(e.GetPosition(Root)));
+        var physical = ToPhysical(e.GetPosition(Root));
+        _session.OnMouseMove(physical);
         ReleaseMouseCapture();
         Root.ReleaseMouseCapture();
         _session.OnMouseUp();
-        Cursor = _session.GetCursor(ToPhysical(e.GetPosition(Root)));
+        Cursor = _session.GetCursor(physical);
         e.Handled = true;
     }
 }

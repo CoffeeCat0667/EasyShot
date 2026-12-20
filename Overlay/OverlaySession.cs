@@ -17,6 +17,16 @@ namespace EasyShot.Overlay;
 internal sealed class OverlaySession
 {
     private const int MinSelectionSize = 8;
+    private static readonly Pen SelectionPen = CreatePen(Brushes.White, DashStyles.Dash);
+    private static readonly Pen HandlePen = CreatePen(Brushes.DodgerBlue, null);
+
+    private static Pen CreatePen(Brush brush, DashStyle? dash)
+    {
+        var pen = new Pen(brush, 1);
+        if (dash is not null) pen.DashStyle = dash;
+        pen.Freeze();
+        return pen;
+    }
 
     private BitmapSource _screen;
     private readonly Int32Rect _virtualScreen;
@@ -564,12 +574,10 @@ internal sealed class OverlaySession
         if (showSelection && Tool == AnnotationTool.Select && _selectedAnnotation is { } selected && _annotations.Contains(selected))
         {
             var bounds = selected.SelectionBounds;
-            var pen = new Pen(Brushes.White, 1) { DashStyle = DashStyles.Dash };
-            dc.DrawRectangle(null, pen, bounds);
-            var handlePen = new Pen(Brushes.DodgerBlue, 1);
+            dc.DrawRectangle(null, SelectionPen, bounds);
             foreach (var center in selected.HandleCenters())
             {
-                dc.DrawRectangle(Brushes.White, handlePen, new Rect(center.X - 4, center.Y - 4, 8, 8));
+                dc.DrawRectangle(Brushes.White, HandlePen, new Rect(center.X - 4, center.Y - 4, 8, 8));
             }
         }
 
@@ -662,7 +670,12 @@ internal sealed class OverlaySession
             Cancel();
             result.ShowDialog();
         }
-        catch (Exception ex) { MessageBox.Show($"无法打开识别窗口：{ex.Message}", "EasyShot", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex)
+        {
+            var message = $"无法打开识别窗口：{ex.Message}";
+            if (!_closed) MessageBox.Show(OutputOwner, message, "EasyShot", MessageBoxButton.OK, MessageBoxImage.Error);
+            else MessageBox.Show(message, "EasyShot", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
         finally
         {
             _outputInProgress = false;
@@ -765,7 +778,7 @@ internal sealed class OverlaySession
         _outputInProgress = true;
         try
         {
-            var config = AppConfig.Load(out _);
+            var config = AppConfig.Current;
             var dialog = new SaveFileDialog
             {
                 Title = "保存截图",
@@ -814,6 +827,7 @@ internal sealed class OverlaySession
                 ActivateInitial();
                 // 激活全屏覆盖层后，重新将工具栏置于其上，避免对话框关闭后被遮住。
                 Render();
+                EnsureToolbarOnTop();
             }
         }
     }
@@ -947,16 +961,7 @@ internal sealed class OverlaySession
             return -1;
         }
 
-        var centers = selected.HandleCenters();
-        for (var i = 0; i < centers.Length; i++)
-        {
-            if (Math.Abs(physical.X - centers[i].X) <= 6 && Math.Abs(physical.Y - centers[i].Y) <= 6)
-            {
-                return i;
-            }
-        }
-
-        return -1;
+        return selected.HitHandle(physical, 6);
     }
 
     private int HitHandle(Point physical)
@@ -966,35 +971,25 @@ internal sealed class OverlaySession
             return -1;
         }
 
-        const int tolerance = 6;
-        var left = (double)_selection.X;
-        var top = _selection.Y;
-        var right = _selection.X + _selection.Width;
-        var bottom = _selection.Y + _selection.Height;
+        const double tolerance = 6;
+        double left = _selection.X;
+        var top = (double)_selection.Y;
+        double right = _selection.X + _selection.Width;
+        var bottom = (double)_selection.Y + _selection.Height;
         var centerX = (left + right) / 2;
         var centerY = (top + bottom) / 2;
-
-        var centers = new[]
-        {
-            new Point(left, top),
-            new Point(centerX, top),
-            new Point(right, top),
-            new Point(right, centerY),
-            new Point(right, bottom),
-            new Point(centerX, bottom),
-            new Point(left, bottom),
-            new Point(left, centerY)
-        };
-
-        for (var i = 0; i < centers.Length; i++)
-        {
-            if (Math.Abs(physical.X - centers[i].X) <= tolerance && Math.Abs(physical.Y - centers[i].Y) <= tolerance)
-            {
-                return i;
-            }
-        }
-
+        if (Near(physical, left, top, tolerance)) return 0;
+        if (Near(physical, centerX, top, tolerance)) return 1;
+        if (Near(physical, right, top, tolerance)) return 2;
+        if (Near(physical, right, centerY, tolerance)) return 3;
+        if (Near(physical, right, bottom, tolerance)) return 4;
+        if (Near(physical, centerX, bottom, tolerance)) return 5;
+        if (Near(physical, left, bottom, tolerance)) return 6;
+        if (Near(physical, left, centerY, tolerance)) return 7;
         return -1;
+
+        static bool Near(Point p, double x, double y, double distance) =>
+            Math.Abs(p.X - x) <= distance && Math.Abs(p.Y - y) <= distance;
     }
 
     private static bool Contains(Int32Rect rect, Point point) =>
@@ -1029,16 +1024,29 @@ internal sealed class OverlaySession
             _toolbar.Show();
         }
 
-        var monitor = _monitors.OrderByDescending(m =>
+        var monitor = _monitors[0];
+        long bestArea = 0;
+        foreach (var candidate in _monitors)
         {
-            var intersection = Rect.Intersect(new Rect(m.Bounds.X, m.Bounds.Y, m.Bounds.Width, m.Bounds.Height),
-                new Rect(_selection.X, _selection.Y, _selection.Width, _selection.Height));
-            return intersection.IsEmpty ? 0 : intersection.Width * intersection.Height;
-        }).First();
+            var m = candidate.Bounds;
+            var left = Math.Max(m.X, _selection.X);
+            var top = Math.Max(m.Y, _selection.Y);
+            var right = Math.Min(m.X + m.Width, _selection.X + _selection.Width);
+            var bottom = Math.Min(m.Y + m.Height, _selection.Y + _selection.Height);
+            if (right <= left || bottom <= top) continue;
+            var area = (long)(right - left) * (bottom - top);
+            if (area > bestArea)
+            {
+                bestArea = area;
+                monitor = candidate;
+            }
+        }
         var scale = _windows.First(w => w.Monitor == monitor).Scale;
         _toolbar.Place(_selection, monitor, scale);
         _toolbarSelection = _selection;
     }
+
+    internal void EnsureToolbarOnTop() => _toolbar?.EnsureAboveOverlay();
 
     private void HideToolbar()
     {

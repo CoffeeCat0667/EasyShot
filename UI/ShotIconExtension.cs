@@ -10,13 +10,16 @@ namespace EasyShot.UI;
 // 本项目工具栏与托盘使用的 24px 线性图标，不依赖图标字体或第三方 UI 包。
 public sealed class ShotIconExtension : MarkupExtension
 {
+    private static readonly Dictionary<string, Geometry> GeometryCache = new();
+
     public string Name { get; set; }
     public ShotIconExtension(string name) => Name = name;
 
     public override object ProvideValue(IServiceProvider serviceProvider) => Create(Name);
 
-    public static FrameworkElement Create(string name)
+    private static Geometry GetGeometry(string name)
     {
+        if (GeometryCache.TryGetValue(name, out var cached)) return cached;
         var data = name switch
         {
             "Select" => "M5,3 L5,20 9,15 13,21 16,19 12,13 19,12 Z",
@@ -46,15 +49,30 @@ public sealed class ShotIconExtension : MarkupExtension
             "Shrink" => "M3,9 H9 V3 M15,3 V9 H21 M21,15 H15 V21 M9,21 V15 H3",
             _ => "M5,5 H19 V19 H5 Z"
         };
+        var geometry = Geometry.Parse(data);
+        geometry.Freeze();
+        GeometryCache[name] = geometry;
+        return geometry;
+    }
+
+    public static FrameworkElement Create(string name, Brush? foreground = null)
+    {
         var path = new Path
         {
-            Data = Geometry.Parse(data), StrokeThickness = 1.7, StrokeStartLineCap = PenLineCap.Round,
+            Data = GetGeometry(name), StrokeThickness = 1.7, StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round
         };
-        path.SetBinding(Shape.StrokeProperty, new Binding("Foreground")
+        if (foreground is not null)
         {
-            RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Control), 1)
-        });
+            path.Stroke = foreground;
+        }
+        else
+        {
+            path.SetBinding(Shape.StrokeProperty, new Binding("Foreground")
+            {
+                RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Control), 1)
+            });
+        }
         var canvas = new Canvas { Width = 24, Height = 24, IsHitTestVisible = false };
         canvas.Children.Add(path);
         return new Viewbox { Width = 19, Height = 19, Child = canvas, IsHitTestVisible = false };

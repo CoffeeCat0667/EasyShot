@@ -1,9 +1,9 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Media;
 using EasyShot.Core;
 
 namespace EasyShot.Overlay;
@@ -11,6 +11,7 @@ namespace EasyShot.Overlay;
 public partial class ToolbarWindow : Window
 {
     private readonly OverlaySession _session;
+    private readonly ToggleButton[] _toolButtons;
     private IntPtr _placedMonitor;
     private Point? _manualPosition;
     private Point _dragCursor;
@@ -22,11 +23,26 @@ public partial class ToolbarWindow : Window
     private bool _stateCanUndo;
     private bool _stateCanRedo;
     private bool _stateCanScroll;
+    private IReadOnlyList<MonitorInfo>? _monitors;
+    private bool _layoutValid;
+    private IntPtr _layoutMonitor;
+    private uint _layoutDpi;
+    private int _layoutWorkX;
+    private int _layoutWorkY;
+    private int _layoutWorkWidth;
+    private int _layoutWorkHeight;
+    private Visibility _layoutScrollVisibility;
+    private int _layoutWidth;
+    private int _layoutHeight;
 
     internal ToolbarWindow(OverlaySession session)
     {
         _session = session;
         InitializeComponent();
+        _toolButtons = new[]
+        {
+            SelectButton, RectangleButton, ArrowButton, PenButton, TextButton, NumberButton, MosaicButton
+        };
         PreviewKeyDown += (_, e) => e.Handled = _session.HandleKey(e.Key, Keyboard.Modifiers);
         UpdateState();
     }
@@ -37,11 +53,13 @@ public partial class ToolbarWindow : Window
         _lastMonitor = monitor;
         if (_manualPosition is { } position)
         {
-            var handle = NativeMethods.MonitorFromPoint(new NativeMethods.Point { X = (int)position.X, Y = (int)position.Y }, NativeMethods.MonitorDefaultToNearest);
-            monitor = ScreenInfo.GetMonitors().FirstOrDefault(m => m.Handle == handle) ?? monitor;
+            _monitors ??= ScreenInfo.GetMonitors();
+            var point = new NativeMethods.Point { X = (int)position.X, Y = (int)position.Y };
+            var handle = NativeMethods.MonitorFromPoint(point, NativeMethods.MonitorDefaultToNearest);
+            monitor = _monitors.FirstOrDefault(m => m.Handle == handle) ?? monitor;
         }
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
-        var info = new NativeMethods.MonitorInfoEx { Size = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.MonitorInfoEx>() };
+        var info = new NativeMethods.MonitorInfoEx { Size = Marshal.SizeOf<NativeMethods.MonitorInfoEx>() };
         var work = monitor.Bounds;
         if (NativeMethods.GetMonitorInfo(monitor.Handle, ref info))
             work = new Int32Rect(info.Work.Left, info.Work.Top, info.Work.Right - info.Work.Left, info.Work.Bottom - info.Work.Top);
@@ -56,15 +74,35 @@ public partial class ToolbarWindow : Window
         }
         var dpi = NativeMethods.GetDpiForWindow(hwnd);
         if (dpi > 0) scale = dpi / 96.0;
-        MaxWidth = work.Width / scale;
-        MaxHeight = work.Height / scale;
-        MinHeight = Math.Min(40, MaxHeight);
-        var content = (FrameworkElement)Content;
-        content.Measure(new Size(MaxWidth, MaxHeight));
-        UpdateLayout();
-
-        var width = Math.Clamp((int)Math.Ceiling(content.DesiredSize.Width * scale), 1, work.Width);
-        var height = Math.Clamp((int)Math.Ceiling(Math.Max(MinHeight, content.DesiredSize.Height) * scale), 1, work.Height);
+        var height = 0;
+        var scrollVisibility = StartScrollButton.Visibility;
+        if (!_layoutValid || _layoutMonitor != monitor.Handle || _layoutDpi != dpi ||
+            _layoutWorkX != work.X || _layoutWorkY != work.Y ||
+            _layoutWorkWidth != work.Width || _layoutWorkHeight != work.Height ||
+            _layoutScrollVisibility != scrollVisibility)
+        {
+            MaxWidth = work.Width / scale;
+            MaxHeight = work.Height / scale;
+            MinHeight = Math.Min(40, MaxHeight);
+            var content = (FrameworkElement)Content;
+            content.Measure(new Size(MaxWidth, MaxHeight));
+            UpdateLayout();
+            _layoutWidth = Math.Clamp((int)Math.Ceiling(content.DesiredSize.Width * scale), 1, work.Width);
+            _layoutHeight = height = Math.Clamp((int)Math.Ceiling(Math.Max(MinHeight, content.DesiredSize.Height) * scale), 1, work.Height);
+            _layoutMonitor = monitor.Handle;
+            _layoutDpi = dpi;
+            _layoutWorkX = work.X;
+            _layoutWorkY = work.Y;
+            _layoutWorkWidth = work.Width;
+            _layoutWorkHeight = work.Height;
+            _layoutScrollVisibility = scrollVisibility;
+            _layoutValid = true;
+        }
+        else
+        {
+            height = _layoutHeight;
+        }
+        var width = _layoutWidth;
         var gap = (int)Math.Round(8 * scale);
 
         var x = selection.X;
@@ -94,6 +132,15 @@ public partial class ToolbarWindow : Window
 
         Opacity = 1;
         Show();
+    }
+
+    internal void EnsureAboveOverlay()
+    {
+        if (!IsVisible) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        NativeMethods.SetWindowPos(hwnd, NativeMethods.HwndTopmost, 0, 0, 0, 0,
+            NativeMethods.SwpNoMove | NativeMethods.SwpNoSize | NativeMethods.SwpNoActivate);
     }
 
     private void OnDragStarted(object sender, DragStartedEventArgs e)
@@ -129,23 +176,29 @@ public partial class ToolbarWindow : Window
         StartScrollButton.Visibility = canScroll ? Visibility.Visible : Visibility.Collapsed;
         UndoButton.IsEnabled = _session.CanUndo;
         RedoButton.IsEnabled = _session.CanRedo;
-        foreach (var button in new[] { SelectButton, RectangleButton, ArrowButton, PenButton, TextButton, NumberButton, MosaicButton })
-        {
-            button.Background = new SolidColorBrush(button.Tag.ToString() == _session.Tool.ToString()
-                ? Color.FromRgb(0x28, 0x53, 0x7C) : System.Windows.Media.Colors.Transparent);
-            button.BorderBrush = button.Tag.ToString() == _session.Tool.ToString()
-                ? new SolidColorBrush(Color.FromRgb(0x69, 0xA9, 0xFF)) : Brushes.Transparent;
-        }
+        SyncToolButtons();
     }
 
-    private void OnToolClick(object sender, RoutedEventArgs e) =>
-        _session.SetTool(Enum.Parse<AnnotationTool>(((Button)sender).Tag.ToString()!));
+    private void OnToolClick(object sender, RoutedEventArgs e)
+    {
+        _session.SetTool(Enum.Parse<AnnotationTool>(((FrameworkElement)sender).Tag.ToString()!));
+        SyncToolButtons();
+    }
+
+    private void SyncToolButtons()
+    {
+        var currentTool = _session.Tool.ToString();
+        foreach (var button in _toolButtons)
+        {
+            button.IsChecked = button.Tag.ToString() == currentTool;
+        }
+    }
 
     private void OnColorChanged(object sender, SelectionChangedEventArgs e)
     {
         if (((ComboBox)sender).SelectedItem is ComboBoxItem item)
         {
-            _session.SetColor((Color)ColorConverter.ConvertFromString(item.Tag.ToString()!));
+            _session.SetColor((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(item.Tag.ToString()!));
         }
     }
 

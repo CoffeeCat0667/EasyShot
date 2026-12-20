@@ -11,71 +11,85 @@
         ResizeMode="NoResize"
         WindowStartupLocation="Manual"
         ShowActivated="False"
+        FontFamily="{StaticResource ShotFont}"
         Opacity="0">
     <Window.Resources>
         <Style TargetType="ToolTip" BasedOn="{StaticResource ShotToolTip}" />
-        <Style TargetType="Button" BasedOn="{StaticResource ShotButton}">
-            <Setter Property="Margin" Value="2,2" />
-            <Setter Property="Padding" Value="8" />
-            <Setter Property="Width" Value="36" />
-            <Setter Property="Height" Value="36" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="ToolTipService.InitialShowDelay" Value="250" />
+        <Style x:Key="ToolbarSeparator" TargetType="Border">
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Margin" Value="4,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="#C2DFCC" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
         </Style>
         <Style TargetType="ComboBox" BasedOn="{StaticResource ShotCombo}">
             <Setter Property="Margin" Value="4,2" /><Setter Property="VerticalAlignment" Value="Center" />
         </Style>
     </Window.Resources>
-    <Border Background="#FA1B2330" CornerRadius="11" BorderBrush="#53637D" BorderThickness="1" Padding="6">
+    <Border Background="#F8FDFA" CornerRadius="12" BorderBrush="#9CCDAE" BorderThickness="1" Padding="6">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
         <DockPanel LastChildFill="True">
             <Thumb x:Name="DragGrip" DockPanel.Dock="Left" Width="18" Margin="0,2,5,2" Cursor="SizeAll"
                    ToolTip="拖动悬浮栏" DragStarted="OnDragStarted" DragDelta="OnDragDelta">
                 <Thumb.Template>
                     <ControlTemplate TargetType="Thumb">
-                        <Border Background="Transparent" CornerRadius="5">
-                            <TextBlock Text="⠿" Foreground="#91A3BD" FontSize="20" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False" />
+                        <Border x:Name="GripFrame" Background="Transparent" CornerRadius="6">
+                            <UniformGrid Rows="3" Columns="2" Width="8" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <Ellipse Width="3" Height="3" Margin="1" Fill="#6E9A82" />
+                                <Ellipse Width="3" Height="3" Margin="1" Fill="#6E9A82" />
+                                <Ellipse Width="3" Height="3" Margin="1" Fill="#6E9A82" />
+                                <Ellipse Width="3" Height="3" Margin="1" Fill="#6E9A82" />
+                                <Ellipse Width="3" Height="3" Margin="1" Fill="#6E9A82" />
+                                <Ellipse Width="3" Height="3" Margin="1" Fill="#6E9A82" />
+                            </UniformGrid>
                         </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="GripFrame" Property="Background" Value="#E1F3E8" /></Trigger>
+                            <Trigger Property="IsDragging" Value="True"><Setter TargetName="GripFrame" Property="Background" Value="#C8EAD7" /></Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Thumb.Template>
             </Thumb>
-            <Button Content="{ui:ShotIcon Close}" Foreground="#FF9B9B" DockPanel.Dock="Right" VerticalAlignment="Top" Click="OnClose" ToolTip="关闭 · Esc（不保存、不复制）" AutomationProperties.Name="关闭" />
+            <Button Content="{ui:ShotIcon Close}" Foreground="{StaticResource ShotDanger}" DockPanel.Dock="Right" VerticalAlignment="Top" Style="{StaticResource ShotActionButton}" Click="OnClose" ToolTip="关闭 · Esc（不保存、不复制）" AutomationProperties.Name="关闭" />
             <WrapPanel x:Name="EditingButtons" VerticalAlignment="Center">
-            <Button x:Name="SelectButton" Content="{ui:ShotIcon Select}" Tag="Select" Click="OnToolClick" ToolTip="选择 · 移动选区 / 选中标注" AutomationProperties.Name="选择" />
-            <Button x:Name="RectangleButton" Content="{ui:ShotIcon Rectangle}" Tag="Rectangle" Click="OnToolClick" ToolTip="矩形" AutomationProperties.Name="矩形" />
-            <Button x:Name="ArrowButton" Content="{ui:ShotIcon Arrow}" Tag="Arrow" Click="OnToolClick" ToolTip="箭头" AutomationProperties.Name="箭头" />
-            <Button x:Name="PenButton" Content="{ui:ShotIcon Pen}" Tag="Pen" Click="OnToolClick" ToolTip="画笔" AutomationProperties.Name="画笔" />
-            <Button x:Name="TextButton" Content="{ui:ShotIcon Text}" Tag="Text" Click="OnToolClick" ToolTip="文字 · 点击输入，双击编辑" AutomationProperties.Name="文字" />
-            <Button x:Name="NumberButton" Content="{ui:ShotIcon Number}" Tag="Number" Click="OnToolClick" ToolTip="序号" AutomationProperties.Name="序号" />
-            <Button x:Name="MosaicButton" Content="{ui:ShotIcon Mosaic}" Tag="Mosaic" Click="OnToolClick" ToolTip="马赛克 · 框选像素化区域" AutomationProperties.Name="马赛克" />
+            <ToggleButton x:Name="SelectButton" Content="{ui:ShotIcon Select}" Tag="Select" Style="{StaticResource ShotToolButton}" Click="OnToolClick" ToolTip="选择 · 移动选区 / 选中标注" AutomationProperties.Name="选择" />
+            <ToggleButton x:Name="RectangleButton" Content="{ui:ShotIcon Rectangle}" Tag="Rectangle" Style="{StaticResource ShotToolButton}" Click="OnToolClick" ToolTip="矩形" AutomationProperties.Name="矩形" />
+            <ToggleButton x:Name="ArrowButton" Content="{ui:ShotIcon Arrow}" Tag="Arrow" Style="{StaticResource ShotToolButton}" Click="OnToolClick" ToolTip="箭头" AutomationProperties.Name="箭头" />
+            <ToggleButton x:Name="PenButton" Content="{ui:ShotIcon Pen}" Tag="Pen" Style="{StaticResource ShotToolButton}" Click="OnToolClick" ToolTip="画笔" AutomationProperties.Name="画笔" />
+            <ToggleButton x:Name="TextButton" Content="{ui:ShotIcon Text}" Tag="Text" Style="{StaticResource ShotToolButton}" Click="OnToolClick" ToolTip="文字 · 点击输入，双击编辑" AutomationProperties.Name="文字" />
+            <ToggleButton x:Name="NumberButton" Content="{ui:ShotIcon Number}" Tag="Number" Style="{StaticResource ShotToolButton}" Click="OnToolClick" ToolTip="序号" AutomationProperties.Name="序号" />
+            <ToggleButton x:Name="MosaicButton" Content="{ui:ShotIcon Mosaic}" Tag="Mosaic" Style="{StaticResource ShotToolButton}" Click="OnToolClick" ToolTip="马赛克 · 框选像素化区域" AutomationProperties.Name="马赛克" />
+            <Border Style="{StaticResource ToolbarSeparator}" />
             <ComboBox Width="76" SelectedIndex="1" SelectionChanged="OnTextSizeChanged" ToolTip="文字字号">
                 <ComboBoxItem Content="18 px" Tag="18" />
                 <ComboBoxItem Content="24 px" Tag="24" />
                 <ComboBoxItem Content="36 px" Tag="36" />
             </ComboBox>
             <ComboBox x:Name="Colors" Width="74" SelectedIndex="0" SelectionChanged="OnColorChanged" ToolTip="标注颜色（不影响截图框线）">
-                <ComboBoxItem Tag="#FF3B30"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="#FF3B30" Margin="0,0,7,0" /><TextBlock Text="红" /></StackPanel></ComboBoxItem>
-                <ComboBoxItem Tag="#FF9500"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="#FF9500" Margin="0,0,7,0" /><TextBlock Text="橙" /></StackPanel></ComboBoxItem>
-                <ComboBoxItem Tag="#FFCC00"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="#FFCC00" Margin="0,0,7,0" /><TextBlock Text="黄" /></StackPanel></ComboBoxItem>
-                <ComboBoxItem Tag="#34C759"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="#34C759" Margin="0,0,7,0" /><TextBlock Text="绿" /></StackPanel></ComboBoxItem>
-                <ComboBoxItem Tag="#007AFF"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="#007AFF" Margin="0,0,7,0" /><TextBlock Text="蓝" /></StackPanel></ComboBoxItem>
-                <ComboBoxItem Tag="#FFFFFF"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="White" Margin="0,0,7,0" /><TextBlock Text="白" /></StackPanel></ComboBoxItem>
+                <ComboBoxItem Tag="#FF3B30"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="#FF3B30" Stroke="#A8C4B3" StrokeThickness="0.8" Margin="0,0,7,0" /><TextBlock Text="红" /></StackPanel></ComboBoxItem>
+                <ComboBoxItem Tag="#FF9500"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="#FF9500" Stroke="#A8C4B3" StrokeThickness="0.8" Margin="0,0,7,0" /><TextBlock Text="橙" /></StackPanel></ComboBoxItem>
+                <ComboBoxItem Tag="#FFCC00"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="#FFCC00" Stroke="#A8C4B3" StrokeThickness="0.8" Margin="0,0,7,0" /><TextBlock Text="黄" /></StackPanel></ComboBoxItem>
+                <ComboBoxItem Tag="#34C759"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="#34C759" Stroke="#A8C4B3" StrokeThickness="0.8" Margin="0,0,7,0" /><TextBlock Text="绿" /></StackPanel></ComboBoxItem>
+                <ComboBoxItem Tag="#007AFF"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="#007AFF" Stroke="#A8C4B3" StrokeThickness="0.8" Margin="0,0,7,0" /><TextBlock Text="蓝" /></StackPanel></ComboBoxItem>
+                <ComboBoxItem Tag="#FFFFFF"><StackPanel Orientation="Horizontal"><Ellipse Width="12" Height="12" Fill="White" Stroke="#A8C4B3" StrokeThickness="0.8" Margin="0,0,7,0" /><TextBlock Text="白" /></StackPanel></ComboBoxItem>
             </ComboBox>
             <ComboBox x:Name="Thicknesses" Width="76" SelectedIndex="1" SelectionChanged="OnThicknessChanged" ToolTip="线条粗细">
-                <ComboBoxItem Tag="2"><StackPanel Orientation="Horizontal"><Border Width="14" Height="2" Background="#E7EEFA" Margin="0,0,6,0" /><TextBlock Text="细" /></StackPanel></ComboBoxItem>
-                <ComboBoxItem Tag="4"><StackPanel Orientation="Horizontal"><Border Width="14" Height="4" Background="#E7EEFA" Margin="0,0,6,0" /><TextBlock Text="中" /></StackPanel></ComboBoxItem>
-                <ComboBoxItem Tag="8"><StackPanel Orientation="Horizontal"><Border Width="14" Height="8" Background="#E7EEFA" Margin="0,0,6,0" /><TextBlock Text="粗" /></StackPanel></ComboBoxItem>
+                <ComboBoxItem Tag="2"><StackPanel Orientation="Horizontal"><Border Width="14" Height="2" Background="#3F6F58" Margin="0,0,6,0" /><TextBlock Text="细" /></StackPanel></ComboBoxItem>
+                <ComboBoxItem Tag="4"><StackPanel Orientation="Horizontal"><Border Width="14" Height="4" Background="#3F6F58" Margin="0,0,6,0" /><TextBlock Text="中" /></StackPanel></ComboBoxItem>
+                <ComboBoxItem Tag="8"><StackPanel Orientation="Horizontal"><Border Width="14" Height="8" Background="#3F6F58" Margin="0,0,6,0" /><TextBlock Text="粗" /></StackPanel></ComboBoxItem>
             </ComboBox>
-            <Button x:Name="UndoButton" Content="{ui:ShotIcon Undo}" Click="OnUndo" ToolTip="撤销 · Ctrl+Z" AutomationProperties.Name="撤销" />
-            <Button x:Name="RedoButton" Content="{ui:ShotIcon Redo}" Click="OnRedo" ToolTip="重做 · Ctrl+Y / Ctrl+Shift+Z" AutomationProperties.Name="重做" />
-            <Button Content="{ui:ShotIcon Ocr}" Click="OnOcr" ToolTip="OCR · 离线中英文识别" AutomationProperties.Name="OCR" />
-            <Button Content="{ui:ShotIcon Qr}" Click="OnQr" ToolTip="识别二维码 / 条形码" AutomationProperties.Name="二维码" />
-            <Button Content="{ui:ShotIcon Confirm}" Foreground="#72E2B1" Click="OnCopy" ToolTip="确认 · Enter（复制，不保存）" AutomationProperties.Name="确认" />
-            <Button Content="{ui:ShotIcon Save}" Click="OnSave" ToolTip="保存 · Ctrl+S（是否同时复制由设置决定）" AutomationProperties.Name="保存" />
-            <Button Content="{ui:ShotIcon Pin}" Click="OnPin" ToolTip="贴图到屏幕" AutomationProperties.Name="贴图" />
-            <Button x:Name="StartScrollButton" Content="{ui:ShotIcon Scroll}" Click="OnStartScroll" ToolTip="长截图 · 使用当前选区手动滚动捕捉" AutomationProperties.Name="长截图" Visibility="Collapsed" />
+            <Border Style="{StaticResource ToolbarSeparator}" />
+            <Button x:Name="UndoButton" Content="{ui:ShotIcon Undo}" Style="{StaticResource ShotActionButton}" Click="OnUndo" ToolTip="撤销 · Ctrl+Z" AutomationProperties.Name="撤销" />
+            <Button x:Name="RedoButton" Content="{ui:ShotIcon Redo}" Style="{StaticResource ShotActionButton}" Click="OnRedo" ToolTip="重做 · Ctrl+Y / Ctrl+Shift+Z" AutomationProperties.Name="重做" />
+            <Border Style="{StaticResource ToolbarSeparator}" />
+            <Button Content="{ui:ShotIcon Ocr}" Style="{StaticResource ShotActionButton}" Click="OnOcr" ToolTip="OCR · 离线中英文识别" AutomationProperties.Name="OCR" />
+            <Button Content="{ui:ShotIcon Qr}" Style="{StaticResource ShotActionButton}" Click="OnQr" ToolTip="识别二维码 / 条形码" AutomationProperties.Name="二维码" />
+            <Border Style="{StaticResource ToolbarSeparator}" />
+            <Button Content="{ui:ShotIcon Confirm}" Style="{StaticResource ShotPrimaryIconButton}" Click="OnCopy" ToolTip="确认 · Enter（复制，不保存）" AutomationProperties.Name="确认" />
+            <Button Content="{ui:ShotIcon Save}" Style="{StaticResource ShotActionButton}" Click="OnSave" ToolTip="保存 · Ctrl+S（是否同时复制由设置决定）" AutomationProperties.Name="保存" />
+            <Button Content="{ui:ShotIcon Pin}" Style="{StaticResource ShotActionButton}" Click="OnPin" ToolTip="贴图到屏幕" AutomationProperties.Name="贴图" />
+            <Button x:Name="StartScrollButton" Content="{ui:ShotIcon Scroll}" Style="{StaticResource ShotActionButton}" Click="OnStartScroll" ToolTip="长截图 · 使用当前选区手动滚动捕捉" AutomationProperties.Name="长截图" Visibility="Collapsed" />
             </WrapPanel>
         </DockPanel>
         </ScrollViewer>

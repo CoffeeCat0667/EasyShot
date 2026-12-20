@@ -9,9 +9,10 @@ internal enum StitchResult { Unchanged, Appended, Failed, HeightLimit }
 internal sealed class ScrollStitcher
 {
     public const int MaximumHeight = 20000;
-    private readonly List<BitmapSource> _strips = new();
-    private BitmapSource _lastFrame;
+    private readonly List<byte[]> _strips = new();
+    private readonly int _stride;
     private byte[] _lastPixels;
+    private readonly int _frameHeight;
     private long _position;
     private long _minimumPosition;
     private long _maximumPosition;
@@ -23,15 +24,17 @@ internal sealed class ScrollStitcher
 
     public ScrollStitcher(BitmapSource first)
     {
-        _lastFrame = ToBgra(first);
-        _lastPixels = Pixels(_lastFrame);
+        _lastPixels = Pixels(ToBgra(first));
         Width = first.PixelWidth;
+        _stride = checked(Width * 4);
+        _frameHeight = first.PixelHeight;
         Height = Math.Min(first.PixelHeight, MaximumHeight);
-        _strips.Add(CopyStrip(_lastFrame, 0, Height));
+        _strips.Add(SliceStrip(_lastPixels, 0, Height));
     }
 
     public static BitmapSource ToBgra(BitmapSource image)
     {
+        if (image.Format == PixelFormats.Bgra32) return image;
         var converted = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
         converted.Freeze();
         return converted;
@@ -69,15 +72,20 @@ internal sealed class ScrollStitcher
 
     public StitchResult Append(BitmapSource image)
     {
+        var frame = ToBgra(image);
+        return Append(frame, Pixels(frame));
+    }
+
+    // frame 与 pixels 需为同一帧的 Bgra32 像素，避免后台匹配时重复转换和拷贝。
+    public StitchResult Append(BitmapSource frame, byte[] pixels)
+    {
         FailureReason = "";
         if (Height >= MaximumHeight) return StitchResult.HeightLimit;
-        if (image.PixelWidth != Width || image.PixelHeight != _lastFrame.PixelHeight)
+        if (frame.PixelWidth != Width || frame.PixelHeight != _frameHeight || pixels.Length != checked(_stride * _frameHeight))
             return Fail("捕捉范围的像素尺寸发生变化");
-        var frame = ToBgra(image);
-        var pixels = Pixels(frame);
         if (IsStable(_lastPixels, pixels)) return StitchResult.Unchanged;
 
-        var frameHeight = frame.PixelHeight;
+        var frameHeight = _frameHeight;
         var content = FindScrollingContent(pixels, frameHeight);
         var top = (int)content.Top;
         var bottom = (int)content.Bottom;
@@ -170,7 +178,7 @@ internal sealed class ScrollStitcher
             // 只在底部超出历史边界时追加，折返到已抓取部分不重复入图。
             RemoveTail(_footerHeight ?? footer);
             var appendHeight = Math.Min(extension + footer, MaximumHeight - Height);
-            _strips.Add(CopyStrip(frame, bottom - extension, appendHeight));
+            _strips.Add(SliceStrip(pixels, bottom - extension, appendHeight));
             Height += appendHeight;
             _footerHeight = footer;
             _maximumPosition = nextPosition;
@@ -182,14 +190,13 @@ internal sealed class ScrollStitcher
             RemoveHead(_headerHeight ?? top);
             var prependHeight = Math.Min(extension + top, MaximumHeight - Height);
             // 达到上限时保留与已有图片相邻的部分，避免中间缺行。
-            _strips.Insert(0, CopyStrip(frame, top + extension - prependHeight, prependHeight));
+            _strips.Insert(0, SliceStrip(pixels, top + extension - prependHeight, prependHeight));
             Height += prependHeight;
             _headerHeight = top;
             _minimumPosition = nextPosition;
             extended = true;
         }
         _position = nextPosition;
-        _lastFrame = frame;
         _lastPixels = pixels;
         return Height == MaximumHeight ? StitchResult.HeightLimit : extended ? StitchResult.Appended : StitchResult.Unchanged;
     }
@@ -365,9 +372,10 @@ internal sealed class ScrollStitcher
         while (height > 0 && _strips.Count > 0)
         {
             var strip = _strips[^1];
-            var remove = Math.Min(height, strip.PixelHeight);
+            var stripHeight = strip.Length / _stride;
+            var remove = Math.Min(height, stripHeight);
             _strips.RemoveAt(_strips.Count - 1);
-            if (remove < strip.PixelHeight) _strips.Add(CopyStrip(strip, 0, strip.PixelHeight - remove));
+            if (remove < stripHeight) _strips.Add(SliceStrip(strip, 0, stripHeight - remove));
             Height -= remove;
             height -= remove;
         }
@@ -378,23 +386,21 @@ internal sealed class ScrollStitcher
         while (height > 0 && _strips.Count > 0)
         {
             var strip = _strips[0];
-            var remove = Math.Min(height, strip.PixelHeight);
+            var stripHeight = strip.Length / _stride;
+            var remove = Math.Min(height, stripHeight);
             _strips.RemoveAt(0);
-            if (remove < strip.PixelHeight)
-                _strips.Insert(0, CopyStrip(strip, remove, strip.PixelHeight - remove));
+            if (remove < stripHeight)
+                _strips.Insert(0, SliceStrip(strip, remove, stripHeight - remove));
             Height -= remove;
             height -= remove;
         }
     }
 
-    private BitmapSource CopyStrip(BitmapSource frame, int top, int height)
+    // 只保留新增长条的像素副本，避免持有每次抓取的整帧。
+    private byte[] SliceStrip(byte[] pixels, int top, int height)
     {
-        // 只保留新增长条，避免 CroppedBitmap 持有每次抓取的整帧。
-        var stride = checked(Width * 4);
-        var pixels = new byte[checked(stride * height)];
-        frame.CopyPixels(new Int32Rect(0, top, Width, height), pixels, stride, 0);
-        var strip = BitmapSource.Create(Width, height, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
-        strip.Freeze();
+        var strip = new byte[checked(_stride * height)];
+        if (height > 0) Buffer.BlockCopy(pixels, checked(top * _stride), strip, 0, strip.Length);
         return strip;
     }
 
@@ -424,10 +430,55 @@ internal sealed class ScrollStitcher
         var y = 0;
         foreach (var strip in _strips)
         {
-            image.WritePixels(new Int32Rect(0, y, strip.PixelWidth, strip.PixelHeight), Pixels(strip), Width * 4, 0);
-            y += strip.PixelHeight;
+            var stripHeight = strip.Length / _stride;
+            image.WritePixels(new Int32Rect(0, y, Width, stripHeight), strip, _stride, 0);
+            y += stripHeight;
         }
         image.Freeze();
         return image;
+    }
+
+    // 控制窗预览只需小尺寸缩略图，避免每次追加都合成整张长图。
+    public BitmapSource CreatePreview(int maxWidth, int maxHeight)
+    {
+        if (_strips.Count == 0 || Width <= 0 || Height <= 0)
+            throw new InvalidOperationException("没有可预览的拼接内容。");
+        var scale = Math.Min(1.0, Math.Min(maxWidth / (double)Width, maxHeight / (double)Height));
+        var previewWidth = Math.Max(1, (int)Math.Round(Width * scale));
+        var previewHeight = Math.Max(1, (int)Math.Round(Height * scale));
+        var xMap = new int[previewWidth];
+        for (var x = 0; x < previewWidth; x++)
+            xMap[x] = Math.Min(Width - 1, (int)((x + 0.5) * Width / previewWidth));
+        var output = new byte[checked(previewWidth * previewHeight * 4)];
+        var stripIndex = 0;
+        var stripStart = 0;
+        var strip = _strips[0];
+        var stripHeight = strip.Length / _stride;
+        var destStride = previewWidth * 4;
+        for (var y = 0; y < previewHeight; y++)
+        {
+            var sourceY = Math.Min(Height - 1, (long)((y + 0.5) * Height / previewHeight));
+            while (stripIndex < _strips.Count - 1 && sourceY >= stripStart + stripHeight)
+            {
+                stripStart += stripHeight;
+                stripIndex++;
+                strip = _strips[stripIndex];
+                stripHeight = strip.Length / _stride;
+            }
+            var sourceRow = (int)(sourceY - stripStart) * _stride;
+            var destRow = y * destStride;
+            for (var x = 0; x < previewWidth; x++)
+            {
+                var si = sourceRow + xMap[x] * 4;
+                var di = destRow + x * 4;
+                output[di] = strip[si];
+                output[di + 1] = strip[si + 1];
+                output[di + 2] = strip[si + 2];
+                output[di + 3] = 255;
+            }
+        }
+        var preview = BitmapSource.Create(previewWidth, previewHeight, 96, 96, PixelFormats.Bgra32, null, output, destStride);
+        preview.Freeze();
+        return preview;
     }
 }

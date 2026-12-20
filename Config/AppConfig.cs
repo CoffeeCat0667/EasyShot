@@ -14,6 +14,9 @@ internal sealed class AppConfig
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    // 启动加载后供当前进程读取；设置保存成功时同步更新，避免热路径反复读盘。
+    public static AppConfig Current { get; private set; } = new();
+
     public Dictionary<string, string?> Hotkeys { get; set; } = DefaultHotkeys();
 
     public string SaveDirectory { get; set; } = DefaultSaveDirectory();
@@ -41,6 +44,13 @@ internal sealed class AppConfig
     private static string LegacyFilePath => Path.Combine(AppContext.BaseDirectory, "config.json");
 
     public static AppConfig Load(out bool needsWriteBack)
+    {
+        var loaded = LoadCore(out needsWriteBack);
+        Current = loaded;
+        return loaded;
+    }
+
+    private static AppConfig LoadCore(out bool needsWriteBack)
     {
         needsWriteBack = false;
 
@@ -93,6 +103,7 @@ internal sealed class AppConfig
         {
             Directory.CreateDirectory(DirectoryPath);
             File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
+            Current = this;
             error = string.Empty;
             return true;
         }

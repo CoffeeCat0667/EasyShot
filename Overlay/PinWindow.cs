@@ -24,6 +24,7 @@ internal sealed class PinWindow : Window
     private Vector _panOrigin;
     private HwndSource? _source;
     private Rect _resizeOrigin;
+    private Cursor? _hoverCursor;
 
     public PinWindow(BitmapSource image, Int32Rect location)
     {
@@ -40,7 +41,7 @@ internal sealed class PinWindow : Window
         Width = Math.Max(MinWidth, image.PixelWidth + 6);
         Height = Math.Max(MinHeight, image.PixelHeight + 6);
         _view = new PinViewport(image);
-        var config = AppConfig.Load(out _);
+        var config = AppConfig.Current;
         Content = new Border
         {
             BorderBrush = new SolidColorBrush(config.GetPinBorderColor()), BorderThickness = new Thickness(3),
@@ -48,7 +49,7 @@ internal sealed class PinWindow : Window
         };
 
         var menu = new ContextMenu { Style = (Style)FindResource("ShotMenu"), MinWidth = 290 };
-        _zoomLabel = new TextBlock { Foreground = (Brush)FindResource("ShotMuted"), Margin = new Thickness(12, 8, 12, 4), FontSize = 11 };
+        _zoomLabel = new TextBlock { Foreground = (Brush)FindResource("ShotText"), Margin = new Thickness(12, 8, 12, 4), FontSize = 11 };
         menu.Items.Add(new MenuItem { Header = _zoomLabel, IsEnabled = false });
         AddAction(menu, "整体放大", "Expand", "窗口 +", () => ScaleWindow(1.1));
         AddAction(menu, "整体缩小", "Shrink", "窗口 −", () => ScaleWindow(1 / 1.1));
@@ -204,6 +205,7 @@ internal sealed class PinWindow : Window
             _panOrigin = _view.Pan;
             _view.CaptureMouse();
             Cursor = Cursors.ScrollAll;
+            _hoverCursor = Cursors.ScrollAll;
             e.Handled = true;
         }
         else if (e.ChangedButton == MouseButton.Left)
@@ -228,11 +230,18 @@ internal sealed class PinWindow : Window
             _view.PanBy(_panOrigin, e.GetPosition(_view) - start);
             return;
         }
-        Cursor = EdgeAt(e.GetPosition(this)) switch
+        SetHoverCursor(EdgeAt(e.GetPosition(this)) switch
         {
             10 or 11 => Cursors.SizeWE, 12 or 15 => Cursors.SizeNS,
             13 or 17 => Cursors.SizeNWSE, 14 or 16 => Cursors.SizeNESW, _ => Cursors.SizeAll
-        };
+        });
+    }
+
+    private void SetHoverCursor(Cursor cursor)
+    {
+        if (ReferenceEquals(_hoverCursor, cursor)) return;
+        _hoverCursor = cursor;
+        Cursor = cursor;
     }
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
@@ -240,7 +249,7 @@ internal sealed class PinWindow : Window
         if (e.ChangedButton != MouseButton.Middle) return;
         _panStart = null;
         _view.ReleaseMouseCapture();
-        Cursor = Cursors.SizeAll;
+        SetHoverCursor(Cursors.SizeAll);
         e.Handled = true;
     }
 
@@ -272,7 +281,7 @@ internal sealed class PinWindow : Window
     {
         try
         {
-            var config = AppConfig.Load(out _);
+            var config = AppConfig.Current;
             var dialog = new SaveFileDialog { Filter = "PNG 图片 (*.png)|*.png", DefaultExt = ".png", AddExtension = true,
                 FileName = $"EasyShot_{DateTime.Now:yyyyMMdd_HHmmss}.png",
                 InitialDirectory = Directory.Exists(config.SaveDirectory) ? config.SaveDirectory : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) };
@@ -333,8 +342,17 @@ internal sealed class PinViewport : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         // 极低透明度底层维持 0% 图像时的命中区域，线框与窗口本身不被隐藏。
-        dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), null, new Rect(RenderSize));
+        dc.DrawRectangle(HitBrush, null, new Rect(RenderSize));
         DrawImage(dc, true);
+    }
+
+    private static readonly Brush HitBrush = CreateHitBrush();
+
+    private static Brush CreateHitBrush()
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+        brush.Freeze();
+        return brush;
     }
 
     internal void DrawImage(DrawingContext dc, bool displayOpacity)
